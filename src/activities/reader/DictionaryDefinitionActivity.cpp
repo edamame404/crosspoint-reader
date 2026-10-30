@@ -19,8 +19,10 @@
 #include "ReaderUtils.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
+#include "util/ClaudeLookup.h"
 #include "util/DictHtmlPages.h"
 #include "util/HtmlToPlainText.h"
+#include "util/VocabularyLog.h"
 
 namespace {
 
@@ -371,6 +373,8 @@ void DictionaryDefinitionActivity::navigateDefinition(const bool back) {
   const bool found =
       back ? lookup->dictionary.readDefinition(lookup->history[lookup->depth - 1].location, next.text, &result)
            : lookup->dictionary.lookup(lookup->pendingWord.c_str(), next.text, next.headword, &result, &location);
+  // A word looked up inside a definition has no book sentence to keep.
+  if (found && !back) VocabularyLog::append(Dictionary::cleanWord(lookup->pendingWord.c_str()), next.headword, {});
   lookup->pendingWord.clear();
   const auto recover = [this, back, styled, &next](const StrId error) {
     next.releasePayload();
@@ -585,8 +589,22 @@ void DictionaryDefinitionActivity::loop() {
     startSelection(sx, sy);
     return;
   }
+  // Holding Confirm asks Claude about the word in its sentence, for when none
+  // of the senses shown fits; the parent supplies the text and the sentence,
+  // so only on the entry for that word, not on one reached from inside it.
+  if (lookup && lookup->depth == 0 && ClaudeLookup::configured() &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ReaderUtils::GO_BACK_OR_HOME_MS)) {
+    setResult(OnlineLookupResult{{}, {}, OnlineLookupResult::Source::Claude});
+    finish();
+    return;
+  }
   if (lookup && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     startSelection();
+    return;
+  }
+  if (claudeOffered && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    setResult(OnlineLookupResult{{}, {}, OnlineLookupResult::Source::Claude});
+    finish();
     return;
   }
 
@@ -691,7 +709,8 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   drawBody(fontId, body.x, body.y, currentPage);
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), lookup ? tr(STR_LOOKUP) : "", (currentPage > 0 ? "<" : ""),
+  const char* confirmLabel = lookup ? tr(STR_LOOKUP) : claudeOffered ? I18N.get(claudeLabel) : "";
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, (currentPage > 0 ? "<" : ""),
                                             (currentPage + 1 < totalPages ? ">" : ""));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   if (messageVisible) {

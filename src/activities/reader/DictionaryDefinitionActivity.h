@@ -27,6 +27,13 @@ class DictionaryDefinitionActivity final : public Activity {
         htmlDefinition(htmlDefinition) {}
 
   bool enableLookup(Dictionary& dictionary, DictLocation location);
+  // Puts a Claude question on Confirm, labelled "Claude" on a web result or
+  // "More" on a Claude answer: the activity ends with an OnlineLookupResult
+  // for Claude and the parent sends the question.
+  void offerClaude(const StrId label) {
+    claudeOffered = true;
+    claudeLabel = label;
+  }
 
   void onEnter() override;
   void onExit() override;
@@ -108,5 +115,7 @@ class DictionaryDefinitionActivity final : public Activity {
   unsigned long messageTime = 0;
   bool messageVisible = false;
   bool initialLayoutFailed = false;
+  bool claudeOffered = false;
+  StrId claudeLabel = StrId::STR_ONLINE_CLAUDE;
   ButtonNavigator buttonNavigator;
 };

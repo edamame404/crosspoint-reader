@@ -570,7 +570,7 @@ bool Dictionary::readDefinition(const DictLocation& location, std::string& out, 
   return true;
 }
 
-std::string Dictionary::cleanWord(const char* word) {
+std::string Dictionary::trimWord(const char* word) {
   if (!word) return "";
   const auto* b = reinterpret_cast<const unsigned char*>(word);
   size_t start = 0;
@@ -595,8 +595,11 @@ std::string Dictionary::cleanWord(const char* word) {
       break;
   }
   if (start >= end) return "";
+  return std::string(word + start, end - start);
+}
 
-  std::string result(word + start, end - start);
+std::string Dictionary::cleanWord(const char* word) {
+  std::string result = trimWord(word);
   std::transform(result.begin(), result.end(), result.begin(),
                  [](unsigned char c) { return c >= 0x80 ? c : static_cast<unsigned char>(std::tolower(c)); });
   return result;

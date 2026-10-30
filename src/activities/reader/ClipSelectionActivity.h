@@ -88,6 +88,9 @@ class ClipSelectionActivity final : public Activity {
   int textXOffset() const;
   void cancel();
   bool buildSelectedText(int first, int last, std::string& text) const;
+  // The sentence containing words [first, last], bounded by sentence-ending
+  // punctuation, paragraph starts and the loaded pages.
+  bool buildSentenceText(int first, int last, std::string& text) const;
   void drawSelection() const;
   bool renderIncremental();
   void drawWordHighlight(int index, int firstSelected, int lastSelected, int offsetX, int offset) const;

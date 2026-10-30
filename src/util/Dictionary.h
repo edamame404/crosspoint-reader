@@ -87,6 +87,9 @@ class Dictionary {
   // Reload the exact entry, including synonym targets with duplicate headwords.
   bool readDefinition(const DictLocation& location, std::string& out, LookupResult* outResult = nullptr);
 
+  // The word without edge punctuation (ASCII marks, curly quotes, dashes).
+  static std::string trimWord(const char* word);
+  // trimWord, lowercased: the form headwords are searched by.
   static std::string cleanWord(const char* word);
 
   static constexpr uint32_t MAX_DEFINITION_BYTES = 64 * 1024;

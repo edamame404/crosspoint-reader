@@ -9,6 +9,8 @@
 #include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
 #include "components/UITheme.h"
+#include "util/ClaudeLookup.h"
+#include "util/VocabularyLog.h"
 
 namespace {
 
@@ -61,6 +63,7 @@ void DictionaryWordSelectActivity::performLookup() {
   const bool found = ok && dict.lookup(lookupText.c_str(), definition, headword, &result, &location);
 
   if (found) {
+    VocabularyLog::append(Dictionary::cleanWord(lookupText.c_str()), headword, sentence);
     {
       RenderLock lock;
       popup = Popup::None;
@@ -77,7 +80,12 @@ void DictionaryWordSelectActivity::performLookup() {
       return;
     }
     startActivityForResult(std::move(activity), [this](const ActivityResult& result) {
-      setResult(ActivityResult{result});
+      if (const auto* online = std::get_if<OnlineLookupResult>(&result.data)) {
+        // Asked from inside the definition, when none of its senses fits the sentence.
+        setResult(OnlineLookupResult{lookupText, std::move(sentence), online->source});
+      } else {
+        setResult(ActivityResult{result});
+      }
       finish();
     });
     return;
@@ -118,7 +126,7 @@ void DictionaryWordSelectActivity::performLookup() {
       case Dictionary::LookupResult::NotFound:
       default:
         popup = Popup::NotFound;
-        popupMsg = StrId::STR_DICT_NOT_FOUND;
+        popupMsg = StrId::STR_DICT_NOT_IN_DICTIONARY;
         break;
     }
   }
@@ -132,7 +140,21 @@ void DictionaryWordSelectActivity::loop() {
     performLookup();
     return;
   }
-  if (popup == Popup::NotFound || popup == Popup::Error) {
+  if (popup == Popup::NotFound) {
+    // The miss stays up until a choice: Back returns to the selection, Confirm
+    // hands the text to the reader for an online lookup, Previous asks Claude.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      finish();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      setResult(OnlineLookupResult{lookupText, std::move(sentence)});
+      finish();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::NavPrevious) && ClaudeLookup::configured()) {
+      setResult(OnlineLookupResult{lookupText, std::move(sentence), OnlineLookupResult::Source::Claude});
+      finish();
+    }
+    return;
+  }
+  if (popup == Popup::Error) {
     if (millis() - popupTime >= POPUP_DURATION_MS) {
       finish();
     }
@@ -148,6 +170,11 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
 
+  if (popup == Popup::NotFound) {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_DICT_SEARCH_ONLINE),
+                                              ClaudeLookup::configured() ? tr(STR_ONLINE_CLAUDE) : "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
   if (popup != Popup::None) {
     GUI.drawPopup(renderer, I18N.get(popupMsg));
     return;

@@ -34,6 +34,9 @@ int HomeActivity::getMenuItemCount() const {
   if (hasLibrarySlot()) {
     count++;
   }
+  if (hasVocabularySlot()) {
+    count++;
+  }
   return count;
 }
 
@@ -250,7 +253,7 @@ void HomeActivity::onEnter() {
   }
 
   const auto base = static_cast<int>(recentBooks.size());
-  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, hasLibrarySlot());
+  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, hasLibrarySlot(), hasVocabularySlot());
 
   // Trigger first update
   requestUpdate();
@@ -311,7 +314,7 @@ void HomeActivity::loop() {
       return;
     }
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-    switch (indexToMenuItem(menuIndex, hasLibrarySlot())) {
+    switch (indexToMenuItem(menuIndex, hasLibrarySlot(), hasVocabularySlot())) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;
@@ -320,6 +323,9 @@ void HomeActivity::loop() {
         break;
       case HomeMenuItem::OPDS_BROWSER:  // the library slot
         hasPlugins ? onPluginsOpen() : onOpdsBrowserOpen();
+        break;
+      case HomeMenuItem::VOCABULARY:
+        activityManager.goToVocabulary();
         break;
       case HomeMenuItem::FILE_TRANSFER:
         onFileTransferOpen();
@@ -531,6 +537,11 @@ void HomeActivity::render(RenderLock&&) {
   if (hasLibrarySlot()) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, Plugins);
+  }
+  if (hasVocabularySlot()) {
+    const int at = hasLibrarySlot() ? 3 : 2;  // just before File Transfer
+    menuItems.insert(menuItems.begin() + at, tr(STR_VOCABULARY));
+    menuIcons.insert(menuIcons.begin() + at, Vocabulary);
   }
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {

@@ -39,6 +39,7 @@
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
+#include "OnlineLookupActivity.h"
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
@@ -58,6 +59,8 @@
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/ScreenshotUtil.h"
+#include "VocabularyReviewActivity.h"
+#include "util/VocabularyLog.h"
 
 namespace {
 // The X4 Pro and X4 Classic carry the X4's panel but sit outside isXteinkDevice()
@@ -502,15 +505,20 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       }
       int top, right, bottom, left;
       renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(page),
-                                                                    left + SETTINGS.screenMargin,
-                                                                    top + SETTINGS.screenMargin, clipping.text);
+      VocabularyLog::setBook(bookTitle);
+      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
+          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin,
+          clipping.text, clipping.context);
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
         return;
       }
       startActivityForResult(std::move(lookup), [this](const ActivityResult& result) {
+        if (const auto* online = std::get_if<OnlineLookupResult>(&result.data)) {
+          launchOnlineLookup(*online);
+          return;
+        }
         if (!result.isCancelled) openDictionaryWordSelect();
       });
       return;
@@ -1199,6 +1207,16 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       openDictionaryWordSelect();
       break;
     }
+    case EpubReaderMenuActivity::MenuAction::VOCABULARY: {
+      auto review = makeUniqueNoThrow<VocabularyReviewActivity>(renderer, mappedInput);
+      if (!review) {
+        LOG_ERR("VOCAB", "OOM: vocabulary review");
+        requestUpdate();
+        break;
+      }
+      startActivityForResult(std::move(review), [this](const ActivityResult&) { requestUpdate(); });
+      break;
+    }
     case EpubReaderMenuActivity::MenuAction::DISPLAY_QR: {
       if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
         std::string fullText = section->getTextFromSectionFile();
@@ -1329,6 +1347,40 @@ bool EpubReaderActivity::launchKOReaderSync() {
   activityManager.replaceActivity(std::make_unique<KOReaderSyncActivity>(
       renderer, mappedInput, savedEpubPath, localPos, std::move(localKoPos), std::move(localChapterName)));
   return true;
+}
+
+void EpubReaderActivity::launchOnlineLookup(const OnlineLookupResult& request) {
+  if (!epub) return;
+
+  RenderLock renderLock;
+  const int currentPage = section ? section->currentPage : nextPageNumber;
+  const int totalPages = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
+  const std::string savedEpubPath = epub->getPath();
+  if (!saveProgress(currentSpineIndex, currentPage, totalPages)) {
+    LOG_ERR("DICT", "Aborting online lookup because current progress could not be saved");
+    requestUpdate();
+    return;
+  }
+
+  // Same release as launchKOReaderSync: WiFi and TLS need the heap the book
+  // holds, and the lookup screen restarts into the book when it is done.
+  LOG_DBG("DICT", "Releasing epub for online lookup (heap before: %u)", (unsigned)ESP.getFreeHeap());
+  if (section) {
+    nextPageNumber = section->currentPage;
+  }
+  discardOverlayPage();
+  ImageBlock::releaseRenderCache();
+  ImageBlock::setExtractor(nullptr, nullptr);
+  section.reset();
+  if (auto* fcm = renderer.getFontCacheManager()) {
+    fcm->releaseSdFontCaches();
+  }
+  if (footnoteDepth > 0) saveLinkStack();
+  epub.reset();
+  LOG_DBG("DICT", "Epub released (heap after: %u)", (unsigned)ESP.getFreeHeap());
+
+  activityManager.replaceActivity(std::make_unique<OnlineLookupActivity>(
+      renderer, mappedInput, savedEpubPath, request.text, request.sentence, request.source));
 }
 
 void EpubReaderActivity::applyInitialOrientation() {

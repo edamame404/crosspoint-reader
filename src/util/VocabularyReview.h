@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Spaced-repetition review of the words saved in /vocabulary.tsv (see
+// VocabularyLog). One card per dictionary headword; the scheduling state is an
+// append-only log in /.crosspoint/vocabulary-review.tsv, one line per rating,
+// where the last line for a word wins. Days are local calendar days since
+// 1970-01-01, so the reader's clock must have been set (any Wi-Fi join does it).
+namespace VocabularyReview {
+
+struct Card {
+  uint32_t key;     // hash of the lowercased headword
+  uint32_t offset;  // byte offset of the word's first line in /vocabulary.tsv
+  bool isNew;
+};
+
+struct Entry {
+  std::string word;
+  std::string headword;
+  std::string book;
+  std::string sentence;
+  std::string definition;  // online lookups only; the card's dictionary has the rest
+};
+
+struct Session {
+  std::vector<Card> cards;  // due cards (most overdue first), then new ones
+  int dueCount = 0;
+  int newCount = 0;
+  int totalWords = 0;
+  int daysUntilNext = -1;  // when nothing is due: days until the next review, -1 if none
+};
+
+enum class Result : uint8_t { Ok, NoClock, ReadError, LowMemory };
+enum class Rating : uint8_t { Again, Good };
+
+// Today's local day number, or -1 while the clock is unset.
+int32_t today();
+
+// Scans the word list and the review log. An empty session is Ok.
+Result buildSession(int32_t day, Session& out);
+
+// Reads the vocabulary.tsv line at `offset`.
+bool readEntry(uint32_t offset, Entry& out);
+
+// Every saved word in file order (oldest first), one card per headword.
+Result listWords(std::vector<Card>& out);
+
+// Drops every line of the word from vocabulary.tsv. The review log keeps its
+// schedule, so a later lookup of the same word resumes where it left off.
+bool remove(uint32_t key);
+
+// Schedules the card and appends the rating to the review log. Returns true
+// when the card should come back later in this session (Again).
+bool rate(uint32_t key, Rating rating, int32_t day);
+
+// Frees the in-memory review state once the screen closes.
+void release();
+
+}  // namespace VocabularyReview

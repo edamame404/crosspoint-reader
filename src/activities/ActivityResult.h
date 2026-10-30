@@ -51,6 +51,8 @@ struct ClippingResult {
   uint16_t wordCount = 0;
   uint32_t startOffset = UINT32_MAX;
   uint32_t endOffset = UINT32_MAX;
+  // Lookup only: the sentence around the selection, saved to the vocabulary log.
+  std::string context;
 };
 
 struct ProgressChangeResult {
@@ -80,9 +82,20 @@ struct FilePathResult {
   std::string path;
 };
 
+// A word the user chose to look up beyond the card's dictionary: the reader
+// releases the book and hands the text to OnlineLookupActivity, which asks
+// Wiktionary and Wikipedia, or Claude about the word in its sentence.
+struct OnlineLookupResult {
+  enum class Source : uint8_t { Web, Claude };
+  std::string text;
+  std::string sentence;
+  Source source = Source::Web;
+};
+
 using ResultVariant =
     std::variant<std::monostate, WifiResult, KeyboardResult, MenuResult, ChapterResult, PercentResult, IntervalResult,
-                 PageResult, ClippingResult, ProgressChangeResult, NetworkModeResult, FootnoteResult, FilePathResult>;
+                 PageResult, ClippingResult, ProgressChangeResult, NetworkModeResult, FootnoteResult, FilePathResult,
+                 OnlineLookupResult>;
 
 struct ActivityResult {
   bool isCancelled = false;

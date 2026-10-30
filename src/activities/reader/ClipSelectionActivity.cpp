@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
+#include <cstring>
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -31,6 +32,31 @@ constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
 constexpr ClippingResult::Action SELECTION_ACTIONS[] = {ClippingResult::Action::Lookup, ClippingResult::Action::Clip,
                                                         ClippingResult::Action::Bookmark};
+
+// Longest stretch of words a sentence may extend on either side of the selection.
+constexpr int SENTENCE_MAX_WORDS = 60;
+
+// True when the word ends a sentence: its last character, ignoring closing
+// quotes and brackets, is '.', '!', '?' or an ellipsis.
+bool endsSentence(const char* text) {
+  if (!text) return false;
+  const auto* b = reinterpret_cast<const unsigned char*>(text);
+  size_t end = strlen(text);
+  while (end > 0) {
+    const unsigned char c = b[end - 1];
+    if (c == '"' || c == '\'' || c == ')' || c == ']') {
+      end--;
+    } else if (end >= 3 && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && (c == 0x9D || c == 0x99)) {
+      end -= 3;  // U+201D right double quote, U+2019 right single quote
+    } else {
+      break;
+    }
+  }
+  if (end == 0) return false;
+  const unsigned char last = b[end - 1];
+  if (last == '.' || last == '!' || last == '?') return true;
+  return end >= 3 && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && last == 0xA6;  // U+2026 ellipsis
+}
 
 const char* cleanWordStart(const char* text) {
   if (!text) return "";
@@ -390,6 +416,24 @@ bool ClipSelectionActivity::buildSelectedText(const int first, const int last, s
   return true;
 }
 
+bool ClipSelectionActivity::buildSentenceText(const int first, const int last, std::string& text) const {
+  const int count = static_cast<int>(wordCount);
+  if (first < 0 || last >= count || first > last) return false;
+  int start = first;
+  while (start > 0 && first - start < SENTENCE_MAX_WORDS && !words[start].paragraphStart &&
+         (words[start - 1].discretionaryHyphen || !endsSentence(words[start - 1].text))) {
+    --start;
+  }
+  int end = last;
+  while (end + 1 < count && end - last < SENTENCE_MAX_WORDS && !words[end + 1].paragraphStart &&
+         (words[end].discretionaryHyphen || !endsSentence(words[end].text))) {
+    ++end;
+  }
+  if (!buildSelectedText(start, end, text)) return false;
+  text.shrink_to_fit();
+  return true;
+}
+
 void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action) {
   if (rangeStart < 0) {
     rangeStart = selected;
@@ -425,6 +469,15 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     }
     result.startOffset = std::min(result.startOffset, words[i].startOffset);
     result.endOffset = std::max(result.endOffset, words[i].endOffset);
+  }
+  // The sentence is optional context for the vocabulary log: skip it rather
+  // than fail the lookup when the heap can't spare another text buffer.
+  if (action == ClippingResult::Action::Lookup) {
+    const auto sentenceHeap = HalMemory::getDefaultHeap();
+    if (sentenceHeap.largestBlockBytes > CLIPPING_TEXT_MAX + 1024 &&
+        !buildSentenceText(first, last, result.context)) {
+      std::string{}.swap(result.context);
+    }
   }
   setResult(std::move(result));
   finish();
