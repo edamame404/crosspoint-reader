@@ -37,10 +37,12 @@ constexpr uint32_t DETAILED_TIMEOUT_MS = 150 * 1000;
 constexpr const char* MEANING_PROMPT =
     "You explain English words and phrases to a non-native speaker reading a novel in English. Answer in plain "
     "text, no markdown. Start with a short gloss of the word or phrase as it is used in the sentence, in simple "
-    "words. Then, when useful: the full idiom if the selection is part of one, the literal image behind a "
-    "figurative use, and the register (slang, dated, offensive, regional, formal). Keep it as short as the case "
-    "allows: a sentence or two for a plain word, a short paragraph when the sense depends on context. Do not "
-    "repeat the sentence or the word.";
+    "words. On the next line give the pronunciation as a plain-letter respelling with the stressed syllable in "
+    "capitals, like 'pruh-NUN-see-AY-shun', using only ordinary letters and hyphens, never IPA symbols. Then, "
+    "when useful: the full idiom if the selection is part of one, the literal image behind a figurative use, and "
+    "the register (slang, dated, offensive, regional, formal). Keep it as short as the case allows: a sentence or "
+    "two for a plain word, a short paragraph when the sense depends on context. Do not repeat the sentence or "
+    "the word.";
 
 // On request, the whole story.
 constexpr const char* DETAILED_PROMPT =
