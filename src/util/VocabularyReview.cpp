@@ -14,7 +14,7 @@
 
 namespace {
 
-constexpr const char* WORDS_PATH = "/vocabulary.tsv";
+constexpr const char* WORDS_PATH = "/dictionaries/vocabulary.tsv";
 constexpr const char* REVIEW_DIR = "/.crosspoint";
 constexpr const char* REVIEW_PATH = "/.crosspoint/vocabulary-review.tsv";
 constexpr const char* REVIEW_TMP_PATH = "/.crosspoint/vocabulary-review.tmp";

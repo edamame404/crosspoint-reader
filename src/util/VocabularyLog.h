@@ -2,7 +2,7 @@
 
 #include <string>
 
-// Appends every successful dictionary lookup to /vocabulary.tsv on the SD card,
+// Appends every successful dictionary lookup to /dictionaries/vocabulary.tsv on the SD card,
 // one tab-separated record per line: time, word, headword, book, sentence,
 // definition. A computer-side script turns the file into flashcards. The
 // definition is only filled for online lookups: for the others it already

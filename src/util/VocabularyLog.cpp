@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr const char* VOCABULARY_PATH = "/vocabulary.tsv";
+constexpr const char* VOCABULARY_PATH = "/dictionaries/vocabulary.tsv";
 constexpr char HEADER[] = "time\tword\theadword\tbook\tsentence\tdefinition\n";
 constexpr size_t MAX_FIELD_BYTES = 1000;
 

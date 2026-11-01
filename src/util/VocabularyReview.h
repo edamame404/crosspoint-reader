@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-// Spaced-repetition review of the words saved in /vocabulary.tsv (see
+// Spaced-repetition review of the words saved in /dictionaries/vocabulary.tsv (see
 // VocabularyLog). One card per dictionary headword; the scheduling state is an
 // append-only log in /.crosspoint/vocabulary-review.tsv, one line per rating,
 // where the last line for a word wins. Days are local calendar days since
@@ -13,7 +13,7 @@ namespace VocabularyReview {
 
 struct Card {
   uint32_t key;     // hash of the lowercased headword
-  uint32_t offset;  // byte offset of the word's first line in /vocabulary.tsv
+  uint32_t offset;  // byte offset of the word's first line in /dictionaries/vocabulary.tsv
   bool isNew;
 };
 
