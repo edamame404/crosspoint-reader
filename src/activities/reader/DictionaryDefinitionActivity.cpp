@@ -19,6 +19,7 @@
 #include "ReaderUtils.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
+#include "fontIds.h"
 #include "util/ClaudeLookup.h"
 #include "util/DictHtmlPages.h"
 #include "util/HtmlToPlainText.h"
@@ -175,9 +176,17 @@ DictionaryDefinitionActivity::BodyArea DictionaryDefinitionActivity::bodyArea() 
   const int x = contentLeft + metrics.contentSidePadding;
   const int y = std::max(top, isInverted ? metrics.buttonHintsHeight : 0) + metrics.topPadding + metrics.headerHeight +
                 metrics.verticalSpacing;
-  const int bottomArea = std::max(bottom, metrics.buttonHintsHeight) + metrics.verticalSpacing;
+  int bottomArea = std::max(bottom, metrics.buttonHintsHeight) + metrics.verticalSpacing;
+  if (showsHoldHint()) bottomArea += renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
   return {x, y, renderer.getScreenWidth() - contentLeft - contentRight - 2 * metrics.contentSidePadding,
           renderer.getScreenHeight() - y - bottomArea};
+}
+
+// The hold-Confirm ask is the main road to Claude for a word whose listed
+// senses do not fit; a help band names it, as the clippings list names its
+// hold (there is nothing to hold on a touch panel's own buttons).
+bool DictionaryDefinitionActivity::showsHoldHint() const {
+  return lookup && lookup->depth == 0 && !mappedInput.hasTouch() && ClaudeLookup::configured();
 }
 
 // Styled path: lay the HTML definition out through the EPUB chapter parser
@@ -714,6 +723,13 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, (currentPage > 0 ? "<" : ""),
                                             (currentPage + 1 < totalPages ? ">" : ""));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (showsHoldHint()) {
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    const int helpHeight = renderer.getLineHeight(UI_10_FONT_ID);
+    GUI.drawHelpText(renderer,
+                     Rect{body.x, body.y + body.height + metrics.verticalSpacing, body.width, helpHeight},
+                     tr(STR_HOLD_LOOKUP_TO_ASK_CLAUDE));
+  }
   if (messageVisible) {
     GUI.drawPopup(renderer, I18N.get(message));
     return;

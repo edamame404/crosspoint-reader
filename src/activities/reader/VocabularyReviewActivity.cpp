@@ -138,30 +138,12 @@ void VocabularyReviewActivity::showCard() {
 }
 
 void VocabularyReviewActivity::showDefinition() {
-  {
-    RenderLock lock;
-    busy = true;
-    busyMessage = StrId::STR_DICT_LOOKING_UP;
-  }
-  if (!dictOpenAttempted) {
-    dictOpenAttempted = true;
-    dictOpenOk = SETTINGS.dictionaryName[0] != '\0' && dict.open(SETTINGS.dictionaryName);
-    if (dictOpenOk && dict.needsIndex()) {
-      {
-        RenderLock lock;
-        busyMessage = StrId::STR_DICT_INDEXING;
-      }
-      requestUpdateAndWait();
-      dictOpenOk = dict.buildIndex(&indexBuildYield);
-    }
-  }
-  requestUpdateAndWait();
-
   std::string definition;
   std::string headword;
   const std::string& query = entry.headword.empty() ? entry.word : entry.headword;
   // Claude's answer for the word in its sentence comes first: the latest row
-  // of the word that carries one. The card dictionary covers the rest.
+  // of the word that carries one. The card dictionary covers the rest, and is
+  // opened (with its busy popup, one more refresh) only then.
   std::string logged = entry.definition;
   const uint32_t defOffset = session.cards[index].defOffset;
   if (defOffset != 0 && defOffset != session.cards[index].offset) {
@@ -172,6 +154,24 @@ void VocabularyReviewActivity::showDefinition() {
   if (!logged.empty()) {
     activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::string(query), logged, false);
   } else {
+    {
+      RenderLock lock;
+      busy = true;
+      busyMessage = StrId::STR_DICT_LOOKING_UP;
+    }
+    if (!dictOpenAttempted) {
+      dictOpenAttempted = true;
+      dictOpenOk = SETTINGS.dictionaryName[0] != '\0' && dict.open(SETTINGS.dictionaryName);
+      if (dictOpenOk && dict.needsIndex()) {
+        {
+          RenderLock lock;
+          busyMessage = StrId::STR_DICT_INDEXING;
+        }
+        requestUpdateAndWait();
+        dictOpenOk = dict.buildIndex(&indexBuildYield);
+      }
+    }
+    requestUpdateAndWait();
     Dictionary::LookupResult result = Dictionary::LookupResult::NotFound;
     DictLocation location;
     if (dictOpenOk && dict.lookup(query.c_str(), definition, headword, &result, &location)) {
@@ -313,10 +313,10 @@ void VocabularyReviewActivity::loop() {
         RenderLock lock;
         screen = Screen::Front;
         requestUpdate();
-      } else if (confirm && !browsing) {
-        rate(VocabularyReview::Rating::Good);
       } else if (previous && !browsing) {
-        rate(VocabularyReview::Rating::Again);
+        rate(VocabularyReview::Rating::Good);  // same button as on the front
+      } else if (confirm && !browsing) {
+        rate(VocabularyReview::Rating::Again);  // the usual answer once the meaning had to be shown
       } else if (next) {
         askRemove();
       }
@@ -445,8 +445,12 @@ void VocabularyReviewActivity::drawBody(const int textFontId, const int wordFont
         y += gap + renderer.getLineHeight(textFontId);
       }
       if (screen == Screen::Rate) {
-        drawWrapped(textFontId, noDefinition ? tr(STR_DICT_NOT_FOUND) : tr(STR_VOCAB_KNEW_IT), body.x, y + 2 * gap,
-                    body.width, maxY, EpdFontFamily::BOLD);
+        // A word with no meaning to show still gets rated; the miss sits above the question.
+        if (noDefinition) {
+          y = drawWrapped(textFontId, tr(STR_DICT_NOT_IN_DICTIONARY), body.x, y + 2 * gap, body.width, maxY,
+                          EpdFontFamily::REGULAR) - gap;
+        }
+        drawWrapped(textFontId, tr(STR_VOCAB_KNEW_IT), body.x, y + 2 * gap, body.width, maxY, EpdFontFamily::BOLD);
       }
       break;
     }
@@ -508,8 +512,8 @@ void VocabularyReviewActivity::render(RenderLock&&) {
       break;
     case Screen::Rate:
       if (!browsing) {
-        confirmLabel = tr(STR_VOCAB_GOOD);
-        previousLabel = tr(STR_VOCAB_AGAIN);
+        confirmLabel = tr(STR_VOCAB_AGAIN);
+        previousLabel = tr(STR_VOCAB_GOOD);
       }
       nextLabel = tr(STR_VOCAB_REMOVE);
       break;

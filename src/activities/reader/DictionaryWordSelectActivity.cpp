@@ -141,11 +141,14 @@ void DictionaryWordSelectActivity::loop() {
     return;
   }
   if (popup == Popup::NotFound) {
-    // The miss stays up until a choice: Back returns to the selection, Confirm
-    // hands the text to the reader, which asks Claude.
+    // With Claude set up the miss stays up until a choice: Back returns to the
+    // selection, Confirm hands the text to the reader, which asks Claude.
+    // Without, it passes like the other misses.
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       finish();
-    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && ClaudeLookup::configured()) {
+    } else if (!ClaudeLookup::configured()) {
+      if (millis() - popupTime >= POPUP_DURATION_MS) finish();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       setResult(OnlineLookupResult{lookupText, std::move(sentence)});
       finish();
     }
@@ -167,9 +170,8 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
 
-  if (popup == Popup::NotFound) {
-    const auto labels =
-        mappedInput.mapLabels(tr(STR_BACK), ClaudeLookup::configured() ? tr(STR_ONLINE_CLAUDE) : "", "", "");
+  if (popup == Popup::NotFound && ClaudeLookup::configured()) {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_ONLINE_LOOKUP), "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
   if (popup != Popup::None) {

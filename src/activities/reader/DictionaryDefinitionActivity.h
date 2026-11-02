@@ -96,6 +96,7 @@ class DictionaryDefinitionActivity final : public Activity {
     std::vector<std::unique_ptr<Page>> selectionPages;
   };
 
+  bool showsHoldHint() const;
   bool prepareDefinition(Definition& next, bool forcePlain = false);
   bool layoutHtmlPages(Definition& next);
   bool wrapText(Definition& next);

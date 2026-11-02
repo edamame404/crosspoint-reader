@@ -54,5 +54,6 @@ class OnlineLookupActivity final : public Activity {
   StrId message = StrId::STR_CONNECTION_FAILED;
   enum class Pending : uint8_t { None, Meaning, Detailed };
   Pending pending = Pending::None;  // the question to send from loop(), once the network is up
+  Pending lastAsked = Pending::Meaning;  // what Retry asks again
   bool abortedByUser = false;       // Back was held while a reply was awaited
 };

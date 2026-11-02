@@ -11,6 +11,7 @@
 #include <WiFi.h>
 
 #include <algorithm>
+#include <cctype>
 
 #include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
@@ -56,6 +57,12 @@ void appendEscapedLines(std::string& out, const std::string& text) {
     out += "<br>";
     start = eol + 1;
   }
+}
+
+bool sameIgnoringCase(const std::string& a, const std::string& b) {
+  return a.size() == b.size() &&
+         std::equal(a.begin(), a.end(), b.begin(),
+                    [](const unsigned char x, const unsigned char y) { return std::tolower(x) == std::tolower(y); });
 }
 
 // Plain-text digest for the vocabulary file, cut at a UTF-8 boundary.
@@ -130,17 +137,24 @@ void OnlineLookupActivity::loop() {
                                  return;
                                }
                                WiFi.setSleep(false);
-                               setStatus(StrId::STR_ONLINE_ASKING_CLAUDE);
+                               setStatus(wanted == Pending::Detailed ? StrId::STR_ONLINE_ASKING_MORE
+                                                                     : StrId::STR_ONLINE_ASKING_CLAUDE);
                                pending = wanted;
                              });
       return;
     }
+    lastAsked = wanted;
     ask(wanted == Pending::Detailed);
     return;
   }
-  if (step == Step::Message && (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-                                mappedInput.wasReleased(MappedInputManager::Button::Confirm))) {
-    returnToReader();
+  if (step == Step::Message) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      returnToReader();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      // Retry: the same question again, joining the network first if it is down.
+      setStatus(lastAsked == Pending::Detailed ? StrId::STR_ONLINE_ASKING_MORE : StrId::STR_ONLINE_ASKING_CLAUDE);
+      pending = lastAsked;
+    }
   }
 }
 
@@ -241,6 +255,13 @@ bool OnlineLookupActivity::askClaude(const std::string& title, const bool detail
     return false;
   }
   if (headword.empty()) headword = title;
+  // The book's own wording sits under the dictionary form when they differ
+  // ("pulling my leg" under "pull someone's leg"); the status screen is gone.
+  if (!sameIgnoringCase(Dictionary::cleanWord(title.c_str()), headword)) {
+    html += "<i>";
+    appendEscaped(html, title.c_str());
+    html += "</i><br>";
+  }
   appendEscapedLines(html, answer);
   html += "<br><i>";
   html += I18N.get(StrId::STR_ONLINE_CLAUDE);
@@ -266,7 +287,7 @@ void OnlineLookupActivity::showResult(std::string headword, std::string html, co
   startActivityForResult(std::move(activity), [this](const ActivityResult& result) {
     if (std::get_if<OnlineLookupResult>(&result.data)) {
       // More: the answer screen is gone; show the status now, ask on the next loop.
-      setStatus(StrId::STR_ONLINE_ASKING_CLAUDE);
+      setStatus(StrId::STR_ONLINE_ASKING_MORE);
       pending = Pending::Detailed;
       return;
     }
@@ -320,7 +341,7 @@ void OnlineLookupActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   drawBody();
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), step == Step::Message ? tr(STR_RETRY) : "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   if (step != Step::Message) {
     GUI.drawPopup(renderer, I18N.get(status));  // connecting, asking, returning
