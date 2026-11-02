@@ -263,6 +263,14 @@ void OnlineLookupActivity::onWifiSelectionComplete(const bool success) {
   searchPending = true;
 }
 
+// Powers the radio down through the Arduino layer, so that a later
+// WiFi.mode(WIFI_STA) in the picker brings it back; a bare esp_wifi_stop()
+// leaves the layer believing the station is still up.
+void OnlineLookupActivity::radioOff() {
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
+
 void OnlineLookupActivity::setStatus(const StrId next) {
   RenderLock lock;
   step = Step::Searching;
@@ -277,9 +285,24 @@ void OnlineLookupActivity::loop() {
     return;
   }
   if (pending != Pending::None) {
-    const bool detailed = pending == Pending::Detailed;
+    const Pending wanted = pending;
     pending = Pending::None;
-    askFollowUp(detailed);
+    if (WiFi.status() != WL_CONNECTED) {
+      // The radio was dropped while the last answer was read: join again
+      // (saved network, else the picker), then ask on the next loop.
+      startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+                             [this, wanted](const ActivityResult& result) {
+                               if (result.isCancelled) {
+                                 returnToReader();
+                                 return;
+                               }
+                               WiFi.setSleep(false);
+                               setStatus(StrId::STR_ONLINE_ASKING_CLAUDE);
+                               pending = wanted;
+                             });
+      return;
+    }
+    askFollowUp(wanted == Pending::Detailed);
     return;
   }
   if (step == Step::Message && (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
@@ -329,9 +352,7 @@ void OnlineLookupActivity::search() {
                 : searchWeb(session, title, lower, headword, html, summary);
   }
   const bool claude = source == OnlineLookupResult::Source::Claude;
-  // Drop the radio while the definition is read, unless a Claude question may follow.
-  const bool followUpPossible = found && (claude || ClaudeLookup::configured());
-  if (!followUpPossible) esp_wifi_stop();
+  radioOff();  // the result may sit on screen for minutes; a follow-up joins again
 
   if (!found && claude && !html.empty()) {
     showResult(std::move(headword), std::move(html), Offer::Nothing);  // the API's own message; nothing to log
@@ -362,7 +383,7 @@ void OnlineLookupActivity::askFollowUp(const bool detailed) {
     freeink::SecureHttpClient session;
     found = askClaude(session, title, detailed, headword, html, summary);
   }
-  if (detailed || !found) esp_wifi_stop();  // a meaning may still be followed by More
+  radioOff();
   if (!found) {
     if (html.empty()) {
       fail(StrId::STR_CONNECTION_FAILED);

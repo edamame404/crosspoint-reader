@@ -18,7 +18,8 @@ class SecureHttpClient;
 // Runs in place of the reader, which releases the book first so WiFi and TLS
 // have the heap they need, and returns to the book through a silent restart
 // like KOReader sync does. A hit is logged to the vocabulary file with its
-// definition, since the card cannot supply one.
+// definition, since the card cannot supply one. The radio is off whenever a
+// result is on screen; a follow-up question (Claude, More) joins again first.
 class OnlineLookupActivity final : public Activity {
  public:
   OnlineLookupActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string epubPath, std::string text,
@@ -39,6 +40,7 @@ class OnlineLookupActivity final : public Activity {
 
   void onWifiSelectionComplete(bool success);
   void setStatus(StrId status);
+  void radioOff();
   void search();
   bool heapAllowsRequest() const;
   bool searchWeb(freeink::SecureHttpClient& session, const std::string& title, const std::string& lower,
