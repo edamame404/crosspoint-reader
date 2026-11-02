@@ -592,8 +592,9 @@ void DictionaryDefinitionActivity::loop() {
   // Holding Confirm asks Claude about the word in its sentence, for when none
   // of the senses shown fits; the parent supplies the text and the sentence,
   // so only on the entry for that word, not on one reached from inside it.
-  if (lookup && lookup->depth == 0 && ClaudeLookup::configured() &&
-      mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ReaderUtils::GO_BACK_OR_HOME_MS)) {
+  if (lookup && lookup->depth == 0 &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ReaderUtils::GO_BACK_OR_HOME_MS) &&
+      ClaudeLookup::configured()) {
     setResult(OnlineLookupResult{});
     finish();
     return;

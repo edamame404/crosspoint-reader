@@ -3,6 +3,7 @@
 #include <EpdFontFamily.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalGPIO.h>
 #include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -167,8 +168,13 @@ void OnlineLookupActivity::ask(const bool detailed) {
   std::string headword;
   std::string html;
   std::string summary;
+  abortedByUser = false;
   const bool found = askClaude(title, detailed, headword, html, summary);
   radioOff();  // the answer may sit on screen for minutes; More joins again
+  if (abortedByUser) {
+    returnToReader();
+    return;
+  }
   if (!found) {
     if (html.empty()) {
       fail(StrId::STR_CONNECTION_FAILED);
@@ -195,8 +201,24 @@ bool OnlineLookupActivity::askClaude(const std::string& title, const bool detail
                                      std::string& html, std::string& summary) {
   using Outcome = ClaudeLookup::Outcome;
   std::string answer;
-  const Outcome outcome = ClaudeLookup::ask(title, sentence, VocabularyLog::book(), detailed, headword, answer);
+  // Back gives up on the reply. loop() is blocked by the request, so input is
+  // sampled from the wait loop, as the web server does during an upload.
+  const auto backPressed = [this] {
+    mappedInput.update(true);
+    if (gpio.rawInputActive()) {
+      delay(6);
+      mappedInput.update(true);
+    }
+    return mappedInput.isPressed(MappedInputManager::Button::Back) ||
+           mappedInput.wasPressed(MappedInputManager::Button::Back);
+  };
+  const Outcome outcome =
+      ClaudeLookup::ask(title, sentence, VocabularyLog::book(), detailed, headword, answer, backPressed);
   html.clear();
+  if (outcome == Outcome::Aborted) {
+    abortedByUser = true;
+    return false;
+  }
   if (outcome != Outcome::Answered) {
     headword = I18N.get(StrId::STR_ONLINE_CLAUDE);
     switch (outcome) {

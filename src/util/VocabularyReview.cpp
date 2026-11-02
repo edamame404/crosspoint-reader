@@ -114,7 +114,9 @@ bool appendState(const State& s) {
   }
   char line[64];
   const int len = formatState(s, line, sizeof(line));
+  const size_t originalSize = file.fileSize();
   const bool ok = len > 0 && file.write(line, static_cast<size_t>(len)) == static_cast<size_t>(len);
+  if (!ok && !file.truncate(originalSize)) LOG_ERR("VOCAB", "Failed to roll back a partial line in %s", REVIEW_PATH);
   file.flush();
   if (!ok) LOG_ERR("VOCAB", "Failed to write %s", REVIEW_PATH);
   return ok;
@@ -186,8 +188,7 @@ bool loadStates() {
     if (i + 1 < log.size() && log[i + 1].key == log[i].key) continue;
     log[out++] = log[i];
   }
-  log.resize(out);
-  log.shrink_to_fit();
+  log.resize(out);  // the surplus capacity goes with release()
   states.swap(log);
   if (lines > 2 * states.size() + 100) compactLog();
   return true;
@@ -205,8 +206,10 @@ VocabularyReview::Result scanWords(std::vector<Seen>& seen, bool& full) {
   if (!heapAllows(64 * sizeof(Seen))) return Result::LowMemory;
   seen.reserve(64);
 
-  char head[5] = {};
-  const bool hasHeader = file.read(head, sizeof(head)) == sizeof(head) && memcmp(head, "time\t", 5) == 0;
+  char head[8] = {};
+  const int headLen = file.read(head, sizeof(head));
+  const bool hasHeader = (headLen >= 5 && memcmp(head, "time\t", 5) == 0) ||
+                         (headLen >= 8 && memcmp(head, "\xEF\xBB\xBFtime\t", 8) == 0);  // Mac editors add a BOM
   if (!file.seek(0)) return Result::ReadError;
 
   char buf[512];
@@ -276,11 +279,21 @@ VocabularyReview::Result VocabularyReview::buildSession(const int32_t day, Sessi
   };
   std::vector<DueCard> due;
   std::vector<Card> fresh;
+  const auto earlierDue = [](const DueCard& a, const DueCard& b) { return a.due < b.due; };
+  if (!heapAllows(2 * MAX_SESSION_CARDS * sizeof(DueCard) + NEW_CARDS_PER_DAY * sizeof(Card))) return Result::LowMemory;
+  due.reserve(2 * MAX_SESSION_CARDS);
+  fresh.reserve(NEW_CARDS_PER_DAY);
   int32_t nextDue = INT32_MAX;
   for (const Seen& s : seen) {
     if (const State* state = findState(s.key)) {
       if (state->due <= day) {
         due.push_back(DueCard{Card{s.key, s.offset, false, s.defOffset}, state->due});
+        if (due.size() >= 2 * MAX_SESSION_CARDS) {
+          // Only the earliest-due MAX_SESSION_CARDS make the session: keep those, so a
+          // long break with thousands overdue does not grow the list past the heap.
+          std::nth_element(due.begin(), due.begin() + MAX_SESSION_CARDS, due.end(), earlierDue);
+          due.resize(MAX_SESSION_CARDS);
+        }
       } else {
         nextDue = std::min<int32_t>(nextDue, state->due);
       }
@@ -291,7 +304,7 @@ VocabularyReview::Result VocabularyReview::buildSession(const int32_t day, Sessi
   }
   std::vector<Seen>{}.swap(seen);
 
-  std::stable_sort(due.begin(), due.end(), [](const DueCard& a, const DueCard& b) { return a.due < b.due; });
+  std::stable_sort(due.begin(), due.end(), earlierDue);
   out.cards.reserve(std::min(due.size() + fresh.size(), MAX_SESSION_CARDS));
   for (const DueCard& d : due) {
     if (out.cards.size() >= MAX_SESSION_CARDS) break;
@@ -422,7 +435,7 @@ bool VocabularyReview::remove(const uint32_t key, const std::string& word, const
   bool first = true;
   const auto flushLine = [&] {
     if (line.empty()) return;
-    const bool header = first && line.compare(0, 5, "time\t") == 0;
+    const bool header = first && (line.compare(0, 5, "time\t") == 0 || line.compare(0, 8, "\xEF\xBB\xBFtime\t") == 0);
     first = false;
     LineHasher hasher;
     for (const char c : line) hasher.feed(static_cast<uint8_t>(c));
@@ -435,7 +448,7 @@ bool VocabularyReview::remove(const uint32_t key, const std::string& word, const
   int n = 0;
   while (ok && (n = in.read(buf, sizeof(buf))) > 0) {
     for (int i = 0; i < n && ok; ++i) {
-      if (line.size() >= 4 * MAX_ENTRY_LINE) {
+      if (line.size() >= MAX_ENTRY_LINE) {
         ok = false;  // not a file this code wrote; leave it alone
         break;
       }

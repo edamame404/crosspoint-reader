@@ -97,6 +97,7 @@ std::string VocabularyLog::headwordFor(const std::string& word) {
       }
     }
   }
+  if (!header && col >= 2 && !fields[1].empty() && sameIgnoringCase(fields[0], word)) return fields[1];
   return {};
 }
 
@@ -120,8 +121,14 @@ void VocabularyLog::append(const std::string& word, const std::string& headword,
     std::string lastWord;
     std::string lastSentence;
     if (lastRow(file, lastWord, lastSentence) && sameIgnoringCase(lastWord, word) && lastSentence == sentence) return;
-    if (!file.seek(originalSize)) return;
   }
+  // A file edited on the Mac may have lost its final newline: the new row must not glue onto the last.
+  bool needsNewline = false;
+  if (originalSize > 0) {
+    char last = '\n';
+    needsNewline = file.seek(originalSize - 1) && file.read(&last, 1) == 1 && last != '\n';
+  }
+  if (!file.seek(originalSize)) return;
 
   // Same clock sanity window as the clippings export: an unset RTC reads 1970.
   char stamp[20] = "";
@@ -135,6 +142,7 @@ void VocabularyLog::append(const std::string& word, const std::string& headword,
   line.reserve(sizeof(HEADER) + sizeof(stamp) + word.size() + headword.size() + currentBook.size() +
                std::min(sentence.size(), MAX_FIELD_BYTES) + std::min(definition.size(), MAX_FIELD_BYTES) + 8);
   if (originalSize == 0) line += HEADER;
+  if (needsNewline) line += '\n';
   line += stamp;
   line += '\t';
   appendField(line, word);

@@ -99,7 +99,7 @@ bool configured() {
 }
 
 Outcome ask(const std::string& text, const std::string& sentence, const std::string& book, const bool detailed,
-            std::string& headword, std::string& answer) {
+            std::string& headword, std::string& answer, const std::function<bool()>& shouldAbort) {
   headword.clear();
   answer.clear();
   std::string key;
@@ -111,6 +111,11 @@ Outcome ask(const std::string& text, const std::string& sentence, const std::str
 
   String response;
   int status;
+  bool aborted = false;  // remembered: the button is long released by the time the request returns
+  const auto abortCheck = [&] {
+    if (!aborted && shouldAbort && shouldAbort()) aborted = true;
+    return aborted;
+  };
   {
     std::string body;
     // Built as JSON rather than by hand: the sentence can hold quotes and backslashes.
@@ -133,9 +138,10 @@ Outcome ask(const std::string& text, const std::string& sentence, const std::str
     // The session and its TLS buffers are gone before the reply is parsed below.
     freeink::SecureHttpClient session;
     status = pluginhttp::request(&session, URL, "POST", body, headers, response,
-                                 detailed ? DETAILED_MAX_RESPONSE : MEANING_MAX_RESPONSE, nullptr, nullptr,
+                                 detailed ? DETAILED_MAX_RESPONSE : MEANING_MAX_RESPONSE, nullptr, abortCheck,
                                  detailed ? DETAILED_TIMEOUT_MS : MEANING_TIMEOUT_MS);
   }
+  if (aborted) return Outcome::Aborted;
   if (status < 0) return Outcome::Failed;
 
   JsonDocument filter;
