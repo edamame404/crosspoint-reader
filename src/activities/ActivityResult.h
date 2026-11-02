@@ -84,12 +84,10 @@ struct FilePathResult {
 
 // A word the user chose to look up beyond the card's dictionary: the reader
 // releases the book and hands the text to OnlineLookupActivity, which asks
-// Wiktionary and Wikipedia, or Claude about the word in its sentence.
+// Claude about the word in its sentence.
 struct OnlineLookupResult {
-  enum class Source : uint8_t { Web, Claude };
   std::string text;
   std::string sentence;
-  Source source = Source::Web;
 };
 
 using ResultVariant =

@@ -36,13 +36,15 @@ constexpr uint32_t DETAILED_TIMEOUT_MS = 150 * 1000;
 // The first answer lands on a small e-ink screen and in a flashcard: the sense in context first, plain text.
 constexpr const char* MEANING_PROMPT =
     "You explain English words and phrases to a non-native speaker reading a novel in English. Answer in plain "
-    "text, no markdown. Start with a short gloss of the word or phrase as it is used in the sentence, in simple "
-    "words. On the next line give the pronunciation as a plain-letter respelling with the stressed syllable in "
-    "capitals, like 'pruh-NUN-see-AY-shun', using only ordinary letters and hyphens, never IPA symbols. Then, "
-    "when useful: the full idiom if the selection is part of one, the literal image behind a figurative use, and "
-    "the register (slang, dated, offensive, regional, formal). Keep it as short as the case allows: a sentence or "
-    "two for a plain word, a short paragraph when the sense depends on context. Do not repeat the sentence or "
-    "the word.";
+    "text, no markdown. First line: 'Headword: ' followed by the dictionary form of the word or phrase as it is "
+    "used in the sentence: the infinitive for a verb, the singular for a noun, the base form for an adjective, "
+    "and for an idiom its dictionary form (for 'pulling my leg' write 'pull someone's leg'). Second line: the "
+    "pronunciation of that headword in IPA between slashes, General American. Then a short gloss of the "
+    "selection as it is used in the sentence, in simple words. Then, when useful: the literal image behind a "
+    "figurative use, and the register (slang, dated, offensive, regional, formal). Keep it as short as the case "
+    "allows: a sentence or two for a plain word, a short paragraph when the sense depends on context. Do not "
+    "repeat the sentence.";
+constexpr const char* HEADWORD_MARK = "Headword:";
 
 // On request, the whole story.
 constexpr const char* DETAILED_PROMPT =
@@ -73,6 +75,16 @@ bool loadConfig(std::string& key, std::string& model) {
   return !key.empty();
 }
 
+// Takes the "Headword: ..." line off the front of a meaning answer.
+std::string takeHeadword(std::string& answer) {
+  if (answer.compare(0, strlen(HEADWORD_MARK), HEADWORD_MARK) != 0) return {};
+  const size_t eol = answer.find('\n');
+  std::string headword = trimmed(answer.substr(strlen(HEADWORD_MARK), eol == std::string::npos ? eol : eol - strlen(HEADWORD_MARK)));
+  answer.erase(0, eol == std::string::npos ? answer.size() : eol + 1);
+  answer = trimmed(answer);
+  return headword;
+}
+
 }  // namespace
 
 namespace ClaudeLookup {
@@ -83,7 +95,8 @@ bool configured() {
 }
 
 Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const std::string& sentence,
-            const std::string& book, const bool detailed, std::string& answer) {
+            const std::string& book, const bool detailed, std::string& headword, std::string& answer) {
+  headword.clear();
   answer.clear();
   std::string key;
   std::string model;
@@ -143,7 +156,10 @@ Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const s
       break;
     }
   }
-  if (!answer.empty()) return Outcome::Answered;
+  if (!answer.empty()) {
+    if (!detailed) headword = takeHeadword(answer);
+    if (!answer.empty()) return Outcome::Answered;
+  }
   const char* stop = reply["stop_reason"] | "";
   LOG_ERR("CLDE", "No text in the reply, stop_reason %s", stop);
   return strcmp(stop, "refusal") == 0 ? Outcome::Declined : Outcome::CutShort;

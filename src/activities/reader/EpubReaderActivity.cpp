@@ -1379,8 +1379,8 @@ void EpubReaderActivity::launchOnlineLookup(const OnlineLookupResult& request) {
   epub.reset();
   LOG_DBG("DICT", "Epub released (heap after: %u)", (unsigned)ESP.getFreeHeap());
 
-  activityManager.replaceActivity(std::make_unique<OnlineLookupActivity>(
-      renderer, mappedInput, savedEpubPath, request.text, request.sentence, request.source));
+  activityManager.replaceActivity(
+      std::make_unique<OnlineLookupActivity>(renderer, mappedInput, savedEpubPath, request.text, request.sentence));
 }
 
 void EpubReaderActivity::applyInitialOrientation() {

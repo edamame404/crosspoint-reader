@@ -27,8 +27,11 @@ enum class Outcome : uint8_t {
 };
 
 // One question on an open TLS session: the meaning in context, or with
-// `detailed` a full explanation (senses, origin, usage, background).
+// `detailed` a full explanation (senses, origin, usage, background). The
+// meaning answer names the dictionary form of the word or phrase (the
+// infinitive, the singular, the idiom as a dictionary lists it): it comes
+// back in `headword`, with the IPA pronunciation left in the answer.
 Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const std::string& sentence,
-            const std::string& book, bool detailed, std::string& answer);
+            const std::string& book, bool detailed, std::string& headword, std::string& answer);
 
 }  // namespace ClaudeLookup

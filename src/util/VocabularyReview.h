@@ -12,9 +12,10 @@
 namespace VocabularyReview {
 
 struct Card {
-  uint32_t key;     // hash of the lowercased headword
-  uint32_t offset;  // byte offset of the word's first line in /dictionaries/vocabulary.tsv
+  uint32_t key;        // hash of the lowercased headword
+  uint32_t offset;     // byte offset of the word's first line in /dictionaries/vocabulary.tsv
   bool isNew;
+  uint32_t defOffset;  // offset of the word's last line with a definition (Claude's answer), or 0
 };
 
 struct Entry {
@@ -22,11 +23,11 @@ struct Entry {
   std::string headword;
   std::string book;
   std::string sentence;
-  std::string definition;  // online lookups only; the card's dictionary has the rest
+  std::string definition;  // Claude's answer (older rows: a web digest); empty for a card-dictionary hit
 };
 
 struct Session {
-  std::vector<Card> cards;  // due cards (most overdue first), then new ones
+  std::vector<Card> cards;  // due cards and new ones, in random order
   int dueCount = 0;
   int newCount = 0;
   int totalWords = 0;

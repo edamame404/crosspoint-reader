@@ -1,6 +1,7 @@
 #include "VocabularyReview.h"
 
 #include <HalClock.h>
+#include <esp_system.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -41,6 +42,7 @@ struct State {
 struct Seen {
   uint32_t key;
   uint32_t offset;
+  uint32_t defOffset;  // last line of the word that carries a definition, or 0
 };
 
 std::vector<State> states;  // sorted by key
@@ -59,6 +61,7 @@ struct LineHasher {
   uint32_t headHash = FNV_OFFSET;
   bool hasWord = false;
   bool hasHead = false;
+  bool hasDefinition = false;  // column 5 is not empty
 
   void feed(const uint8_t c) {
     if (c == '\t') {
@@ -70,6 +73,8 @@ struct LineHasher {
       } else if (col == 2) {
         headHash = fnvStep(headHash, c);
         hasHead = true;
+      } else if (col == 5) {
+        hasDefinition = true;
       }
     }
   }
@@ -209,14 +214,14 @@ VocabularyReview::Result scanWords(std::vector<Seen>& seen, bool& full) {
           const uint32_t key = hasher.key();
           const auto it = std::lower_bound(seen.begin(), seen.end(), key,
                                            [](const Seen& s, const uint32_t k) { return s.key < k; });
-          if (it == seen.end() || it->key != key) {
-            if (seen.size() >= MAX_WORDS) {
-              full = true;
-            } else if (seen.size() == seen.capacity() && !heapAllows(seen.capacity() * 2 * sizeof(Seen))) {
-              return Result::LowMemory;
-            } else {
-              seen.insert(it, Seen{key, lineStart});
-            }
+          if (it != seen.end() && it->key == key) {
+            if (hasher.hasDefinition) it->defOffset = lineStart;  // the latest answer wins
+          } else if (seen.size() >= MAX_WORDS) {
+            full = true;
+          } else if (seen.size() == seen.capacity() && !heapAllows(seen.capacity() * 2 * sizeof(Seen))) {
+            return Result::LowMemory;
+          } else {
+            seen.insert(it, Seen{key, lineStart, hasher.hasDefinition ? lineStart : 0});
           }
         }
         lineStart = pos + 1;
@@ -267,12 +272,12 @@ VocabularyReview::Result VocabularyReview::buildSession(const int32_t day, Sessi
   for (const Seen& s : seen) {
     if (const State* state = findState(s.key)) {
       if (state->due <= day) {
-        due.push_back(DueCard{Card{s.key, s.offset, false}, state->due});
+        due.push_back(DueCard{Card{s.key, s.offset, false, s.defOffset}, state->due});
       } else {
         nextDue = std::min<int32_t>(nextDue, state->due);
       }
     } else if (newAllowed > 0) {
-      fresh.push_back(Card{s.key, s.offset, true});
+      fresh.push_back(Card{s.key, s.offset, true, s.defOffset});
       --newAllowed;
     }
   }
@@ -289,6 +294,10 @@ VocabularyReview::Result VocabularyReview::buildSession(const int32_t day, Sessi
     if (out.cards.size() >= MAX_SESSION_CARDS) break;
     out.cards.push_back(c);
     ++out.newCount;
+  }
+  // Random order, so the cards do not come up in the order the words were met.
+  for (size_t i = out.cards.size(); i > 1; --i) {
+    std::swap(out.cards[i - 1], out.cards[esp_random() % i]);
   }
   if (out.cards.empty() && nextDue != INT32_MAX) out.daysUntilNext = nextDue - day;
   return Result::Ok;
@@ -354,7 +363,7 @@ VocabularyReview::Result VocabularyReview::listWords(std::vector<Card>& out) {
   std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.offset < b.offset; });
   if (!heapAllows(seen.size() * sizeof(Card))) return Result::LowMemory;
   out.reserve(seen.size());
-  for (const Seen& s : seen) out.push_back(Card{s.key, s.offset, false});
+  for (const Seen& s : seen) out.push_back(Card{s.key, s.offset, false, s.defOffset});
   return Result::Ok;
 }
 

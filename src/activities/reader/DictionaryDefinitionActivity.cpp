@@ -594,7 +594,7 @@ void DictionaryDefinitionActivity::loop() {
   // so only on the entry for that word, not on one reached from inside it.
   if (lookup && lookup->depth == 0 && ClaudeLookup::configured() &&
       mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ReaderUtils::GO_BACK_OR_HOME_MS)) {
-    setResult(OnlineLookupResult{{}, {}, OnlineLookupResult::Source::Claude});
+    setResult(OnlineLookupResult{});
     finish();
     return;
   }
@@ -603,7 +603,7 @@ void DictionaryDefinitionActivity::loop() {
     return;
   }
   if (claudeOffered && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    setResult(OnlineLookupResult{{}, {}, OnlineLookupResult::Source::Claude});
+    setResult(OnlineLookupResult{});
     finish();
     return;
   }

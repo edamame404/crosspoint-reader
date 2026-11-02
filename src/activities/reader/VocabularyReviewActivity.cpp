@@ -159,18 +159,25 @@ void VocabularyReviewActivity::showDefinition() {
 
   std::string definition;
   std::string headword;
-  Dictionary::LookupResult result = Dictionary::LookupResult::NotFound;
-  DictLocation location;
   const std::string& query = entry.headword.empty() ? entry.word : entry.headword;
-  const bool found = dictOpenOk && dict.lookup(query.c_str(), definition, headword, &result, &location);
+  // Claude's answer for the word in its sentence comes first: the latest row
+  // of the word that carries one. The card dictionary covers the rest.
+  std::string logged = entry.definition;
+  const uint32_t defOffset = session.cards[index].defOffset;
+  if (defOffset != 0 && defOffset != session.cards[index].offset) {
+    VocabularyReview::Entry latest;
+    if (VocabularyReview::readEntry(defOffset, latest) && !latest.definition.empty()) logged = std::move(latest.definition);
+  }
   std::unique_ptr<DictionaryDefinitionActivity> activity;
-  if (found) {
-    activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::move(headword),
-                                                               std::move(definition), dict.definitionsAreHtml());
-  } else if (!entry.definition.empty()) {
-    // Looked up online: the card has no entry, the vocabulary file keeps the digest.
-    activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::string(query),
-                                                               entry.definition, false);
+  if (!logged.empty()) {
+    activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::string(query), logged, false);
+  } else {
+    Dictionary::LookupResult result = Dictionary::LookupResult::NotFound;
+    DictLocation location;
+    if (dictOpenOk && dict.lookup(query.c_str(), definition, headword, &result, &location)) {
+      activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::move(headword),
+                                                                 std::move(definition), dict.definitionsAreHtml());
+    }
   }
   {
     RenderLock lock;
@@ -196,7 +203,7 @@ void VocabularyReviewActivity::rate(const VocabularyReview::Rating rating) {
   const bool again = VocabularyReview::rate(card.key, rating, day);
   {
     RenderLock lock;
-    if (again) session.cards.push_back(VocabularyReview::Card{card.key, card.offset, false});  // again, at the end
+    if (again) session.cards.push_back(VocabularyReview::Card{card.key, card.offset, false, card.defOffset});  // again, at the end
     ++reviewed;
     ++index;
   }

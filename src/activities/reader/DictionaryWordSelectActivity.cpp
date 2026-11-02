@@ -80,9 +80,9 @@ void DictionaryWordSelectActivity::performLookup() {
       return;
     }
     startActivityForResult(std::move(activity), [this](const ActivityResult& result) {
-      if (const auto* online = std::get_if<OnlineLookupResult>(&result.data)) {
+      if (std::get_if<OnlineLookupResult>(&result.data)) {
         // Asked from inside the definition, when none of its senses fits the sentence.
-        setResult(OnlineLookupResult{lookupText, std::move(sentence), online->source});
+        setResult(OnlineLookupResult{lookupText, std::move(sentence)});
       } else {
         setResult(ActivityResult{result});
       }
@@ -142,14 +142,11 @@ void DictionaryWordSelectActivity::loop() {
   }
   if (popup == Popup::NotFound) {
     // The miss stays up until a choice: Back returns to the selection, Confirm
-    // hands the text to the reader for an online lookup, Previous asks Claude.
+    // hands the text to the reader, which asks Claude.
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       finish();
-    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && ClaudeLookup::configured()) {
       setResult(OnlineLookupResult{lookupText, std::move(sentence)});
-      finish();
-    } else if (mappedInput.wasReleased(MappedInputManager::Button::NavPrevious) && ClaudeLookup::configured()) {
-      setResult(OnlineLookupResult{lookupText, std::move(sentence), OnlineLookupResult::Source::Claude});
       finish();
     }
     return;
@@ -171,8 +168,8 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
 
   if (popup == Popup::NotFound) {
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_DICT_SEARCH_ONLINE),
-                                              ClaudeLookup::configured() ? tr(STR_ONLINE_CLAUDE) : "", "");
+    const auto labels =
+        mappedInput.mapLabels(tr(STR_BACK), ClaudeLookup::configured() ? tr(STR_ONLINE_CLAUDE) : "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
   if (popup != Popup::None) {
