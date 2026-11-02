@@ -1,11 +1,13 @@
 #include "VocabularyReview.h"
 
 #include <HalClock.h>
-#include <esp_system.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <common/FsApiConstants.h>
+#include <esp_system.h>
+
+#include "VocabularyLog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,11 +17,10 @@
 
 namespace {
 
-constexpr const char* WORDS_PATH = "/dictionaries/vocabulary.tsv";
+constexpr const char* WORDS_PATH = VocabularyLog::PATH;
 constexpr const char* REVIEW_DIR = "/.crosspoint";
 constexpr const char* REVIEW_PATH = "/.crosspoint/vocabulary-review.tsv";
 constexpr const char* REVIEW_TMP_PATH = "/.crosspoint/vocabulary-review.tmp";
-constexpr const char* WORDS_TMP_PATH = "/.crosspoint/vocabulary.tmp";
 constexpr int NEW_CARDS_PER_DAY = 20;
 constexpr size_t MAX_SESSION_CARDS = 200;
 constexpr size_t MAX_WORDS = 5000;
@@ -52,7 +53,6 @@ uint32_t fnvStep(uint32_t h, uint8_t c) {
   return (h ^ c) * 16777619u;
 }
 
-// Days since 1970-01-01 for a proleptic Gregorian date (H. Hinnant's days_from_civil).
 // Key of one vocabulary line as its bytes stream by: the headword (column
 // 2), else the word (column 1).
 struct LineHasher {
@@ -82,6 +82,7 @@ struct LineHasher {
   uint32_t key() const { return hasHead ? headHash : wordHash; }
 };
 
+// Days since 1970-01-01 for a proleptic Gregorian date (H. Hinnant's days_from_civil).
 int32_t daysFromCivil(int y, const unsigned m, const unsigned d) {
   y -= m <= 2;
   const int era = (y >= 0 ? y : y - 399) / 400;
@@ -143,9 +144,15 @@ void compactLog() {
 
 bool loadStates() {
   std::vector<State>{}.swap(states);
+  if (!Storage.exists(REVIEW_PATH) && Storage.exists(REVIEW_TMP_PATH)) {
+    // A power cut between compactLog's remove and rename: the temp file is the whole log.
+    LOG_ERR("VOCAB", "Restoring %s from its temp file", REVIEW_PATH);
+    Storage.rename(REVIEW_TMP_PATH, REVIEW_PATH);
+  }
   HalFile file = Storage.open(REVIEW_PATH, O_RDONLY);
   if (!file) return true;  // nothing reviewed yet
-  const size_t capacity = std::min(file.fileSize() / MIN_REVIEW_LINE + 1, MAX_WORDS * 4);
+  // Compaction keeps the log under about two lines per word; a larger file is read up to the cap.
+  const size_t capacity = std::min(file.fileSize() / MIN_REVIEW_LINE + 1, MAX_WORDS * 2);
   if (!heapAllows(capacity * sizeof(State))) return false;
   std::vector<State> log;
   log.reserve(capacity);
@@ -191,6 +198,7 @@ bool loadStates() {
 // words, not the number of lookups. `full` reports the MAX_WORDS cap.
 VocabularyReview::Result scanWords(std::vector<Seen>& seen, bool& full) {
   using Result = VocabularyReview::Result;
+  VocabularyLog::recover();
   HalFile file = Storage.open(WORDS_PATH, O_RDONLY);
   if (!file) return Result::Ok;  // no lookups saved yet
 
@@ -305,8 +313,8 @@ VocabularyReview::Result VocabularyReview::buildSession(const int32_t day, Sessi
 
 namespace {
 
-// Rows logged by builds before britney may carry Wiktionary's inline style
-// rules (".mw-parser-output .defdate{font-size:smaller}") as text.
+// Rows logged by earlier builds may carry Wiktionary's inline style rules
+// (".mw-parser-output .defdate{font-size:smaller}") as text.
 void stripLeakedCss(std::string& text) {
   static constexpr const char* MARK = ".mw-parser-output";
   for (size_t at = text.find(MARK); at != std::string::npos; at = text.find(MARK, at)) {
@@ -355,6 +363,22 @@ bool VocabularyReview::readEntry(const uint32_t offset, Entry& out) {
   return !out.word.empty() || !out.headword.empty();
 }
 
+VocabularyReview::Result VocabularyReview::refreshOffsets(std::vector<Card>& cards) {
+  std::vector<Seen> seen;
+  bool full = false;
+  if (const Result scanned = scanWords(seen, full); scanned != Result::Ok) return scanned;
+  size_t kept = 0;
+  for (const Card& card : cards) {
+    const auto it = std::lower_bound(seen.begin(), seen.end(), card.key,
+                                     [](const Seen& s, const uint32_t k) { return s.key < k; });
+    if (it == seen.end() || it->key != card.key) continue;
+    cards[kept] = Card{card.key, it->offset, card.isNew, it->defOffset};
+    ++kept;
+  }
+  cards.resize(kept);
+  return Result::Ok;
+}
+
 VocabularyReview::Result VocabularyReview::listWords(std::vector<Card>& out) {
   out.clear();
   std::vector<Seen> seen;
@@ -367,13 +391,29 @@ VocabularyReview::Result VocabularyReview::listWords(std::vector<Card>& out) {
   return Result::Ok;
 }
 
-bool VocabularyReview::remove(const uint32_t key) {
+bool VocabularyReview::remove(const uint32_t key, const std::string& word, const std::string& headword) {
+  VocabularyLog::recover();
+  if (!heapAllows(MAX_ENTRY_LINE + 1024)) return false;
   HalFile in = Storage.open(WORDS_PATH, O_RDONLY);
   if (!in) return false;
   Storage.ensureDirectoryExists(REVIEW_DIR);
-  HalFile out = Storage.open(WORDS_TMP_PATH, O_RDWR | O_CREAT | O_TRUNC);
+  HalFile out = Storage.open(VocabularyLog::TMP_PATH, O_RDWR | O_CREAT | O_TRUNC);
   if (!out) return false;
-  if (!heapAllows(MAX_ENTRY_LINE + 1024)) return false;
+
+  // The name the key was made from; a line goes only when its own name matches too.
+  const std::string& name = headword.empty() ? word : headword;
+  const auto sameName = [&](const std::string& line) {
+    const size_t wordAt = line.find('\t');
+    if (wordAt == std::string::npos) return false;
+    const size_t headAt = line.find('\t', wordAt + 1);
+    const size_t headEnd = headAt == std::string::npos ? headAt : line.find('\t', headAt + 1);
+    std::string lineName = headAt == std::string::npos ? "" : line.substr(headAt + 1, headEnd - headAt - 1);
+    if (lineName.empty()) lineName = line.substr(wordAt + 1, headAt - wordAt - 1);
+    return lineName.size() == name.size() &&
+           std::equal(lineName.begin(), lineName.end(), name.begin(), [](const unsigned char a, const unsigned char b) {
+             return std::tolower(a) == std::tolower(b);
+           });
+  };
 
   // Copy line by line, skipping the word's lines; the header line stays.
   std::string line;
@@ -386,7 +426,7 @@ bool VocabularyReview::remove(const uint32_t key) {
     first = false;
     LineHasher hasher;
     for (const char c : line) hasher.feed(static_cast<uint8_t>(c));
-    if (header || !hasher.hasKey() || hasher.key() != key) {
+    if (header || !hasher.hasKey() || hasher.key() != key || !sameName(line)) {
       ok = out.write(line.data(), line.size()) == line.size();
     }
     line.clear();
@@ -408,8 +448,8 @@ bool VocabularyReview::remove(const uint32_t key) {
   in.close();
   out.flush();
   out.close();
-  if (!ok || !Storage.replaceFile(WORDS_TMP_PATH, WORDS_PATH)) {
-    Storage.remove(WORDS_TMP_PATH);
+  if (!ok || !Storage.replaceFile(VocabularyLog::TMP_PATH, WORDS_PATH)) {
+    Storage.remove(VocabularyLog::TMP_PATH);
     LOG_ERR("VOCAB", "Removing a word failed");
     return false;
   }
@@ -447,7 +487,7 @@ bool VocabularyReview::rate(const uint32_t key, const Rating rating, const int32
                                      [](const State& s, const uint32_t k) { return s.key < k; });
     states.insert(it, next);
   }
-  appendState(next);
+  appendState(next);  // a failed write is logged there; the session goes on from the state in memory
   return again;
 }
 

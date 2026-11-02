@@ -6,10 +6,6 @@
 
 #include "activities/Activity.h"
 
-namespace freeink {
-class SecureHttpClient;
-}
-
 // Asks Claude what a word or phrase means in the sentence it was read in
 // (see util/ClaudeLookup.h), for words the card's dictionary lacks or whose
 // senses do not fit. Runs in place of the reader, which releases the book
@@ -41,8 +37,8 @@ class OnlineLookupActivity final : public Activity {
   bool heapAllowsRequest() const;
   // One question. False with `html` holding a message to show instead of an
   // answer, or empty when the request never completed.
-  bool askClaude(freeink::SecureHttpClient& session, const std::string& title, bool detailed, std::string& headword,
-                 std::string& html, std::string& summary);
+  bool askClaude(const std::string& title, bool detailed, std::string& headword, std::string& html,
+                 std::string& summary);
   // The meaning (logged like any lookup) or, with `detailed`, the full
   // explanation (shown, not logged).
   void ask(bool detailed);

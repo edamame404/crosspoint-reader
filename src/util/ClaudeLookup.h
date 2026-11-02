@@ -3,10 +3,6 @@
 #include <cstdint>
 #include <string>
 
-namespace freeink {
-class SecureHttpClient;
-}
-
 // Asks Claude what a word or phrase means in the sentence it was read in,
 // through the Anthropic Messages API. Set up by /.crosspoint/claude.txt on the
 // card: the API key on the first line and, optionally, a model id on the
@@ -14,7 +10,8 @@ class SecureHttpClient;
 // Claude button. Each question is one request, billed to the key's account.
 namespace ClaudeLookup {
 
-// Whether the key file exists; read once, since the card is only ever changed with the reader off.
+// Whether the key file exists. A hit is remembered for the session; a miss is
+// checked again, since File Transfer can add the file while the reader is on.
 bool configured();
 
 enum class Outcome : uint8_t {
@@ -26,12 +23,14 @@ enum class Outcome : uint8_t {
   Failed,    // the request never completed (no network, timeout, reply too big)
 };
 
-// One question on an open TLS session: the meaning in context, or with
-// `detailed` a full explanation (senses, origin, usage, background). The
-// meaning answer names the dictionary form of the word or phrase (the
-// infinitive, the singular, the idiom as a dictionary lists it): it comes
-// back in `headword`, with the IPA pronunciation left in the answer.
-Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const std::string& sentence,
-            const std::string& book, bool detailed, std::string& headword, std::string& answer);
+// One question over its own TLS session, which is closed before the reply is
+// parsed (the session's buffers and the parsed reply do not both fit the
+// heap): the meaning in context, or with `detailed` a full explanation
+// (senses, origin, usage, background). The meaning answer names the
+// dictionary form of the word or phrase (the infinitive, the singular, the
+// idiom as a dictionary lists it): it comes back in `headword`, with the IPA
+// pronunciation left in the answer.
+Outcome ask(const std::string& text, const std::string& sentence, const std::string& book, bool detailed,
+            std::string& headword, std::string& answer);
 
 }  // namespace ClaudeLookup

@@ -39,8 +39,8 @@
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
-#include "OnlineLookupActivity.h"
 #include "MappedInputManager.h"
+#include "OnlineLookupActivity.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
 #include "ReaderActivity.h"
@@ -55,11 +55,11 @@
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
+#include "VocabularyReviewActivity.h"
 #include "fontIds.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/ScreenshotUtil.h"
-#include "VocabularyReviewActivity.h"
 #include "util/VocabularyLog.h"
 
 namespace {
@@ -1322,26 +1322,7 @@ bool EpubReaderActivity::launchKOReaderSync() {
   }
 
   LOG_DBG("KOSync", "Releasing epub for sync (heap before: %u)", (unsigned)ESP.getFreeHeap());
-  {
-    if (section) {
-      nextPageNumber = section->currentPage;
-    }
-    discardOverlayPage();
-    ImageBlock::releaseRenderCache();
-    ImageBlock::setExtractor(nullptr, nullptr);
-    section.reset();
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->releaseSdFontCaches();
-    }
-    // No rendering may run while the chapter mapper borrows the framebuffer.
-    {
-      GfxRenderer::FrameBufferLoan loan(renderer);
-      localKoPos = ProgressMapper::toSavedProgress(epub, localPos);
-    }
-    // The destructor can no longer save the back-stack once epub is gone.
-    if (footnoteDepth > 0) saveLinkStack();
-    epub.reset();
-  }
+  releaseBookForNetwork([&] { localKoPos = ProgressMapper::toSavedProgress(epub, localPos); });
   LOG_DBG("KOSync", "Epub released (heap after: %u)", (unsigned)ESP.getFreeHeap());
 
   activityManager.replaceActivity(std::make_unique<KOReaderSyncActivity>(
@@ -1362,9 +1343,16 @@ void EpubReaderActivity::launchOnlineLookup(const OnlineLookupResult& request) {
     return;
   }
 
-  // Same release as launchKOReaderSync: WiFi and TLS need the heap the book
-  // holds, and the lookup screen restarts into the book when it is done.
   LOG_DBG("DICT", "Releasing epub for online lookup (heap before: %u)", (unsigned)ESP.getFreeHeap());
+  releaseBookForNetwork([] {});
+  LOG_DBG("DICT", "Epub released (heap after: %u)", (unsigned)ESP.getFreeHeap());
+
+  activityManager.replaceActivity(
+      std::make_unique<OnlineLookupActivity>(renderer, mappedInput, savedEpubPath, request.text, request.sentence));
+}
+
+template <typename F>
+void EpubReaderActivity::releaseBookForNetwork(F&& mapProgress) {
   if (section) {
     nextPageNumber = section->currentPage;
   }
@@ -1375,12 +1363,14 @@ void EpubReaderActivity::launchOnlineLookup(const OnlineLookupResult& request) {
   if (auto* fcm = renderer.getFontCacheManager()) {
     fcm->releaseSdFontCaches();
   }
+  // No rendering may run while the chapter mapper borrows the framebuffer.
+  {
+    GfxRenderer::FrameBufferLoan loan(renderer);
+    mapProgress();
+  }
+  // The destructor can no longer save the back-stack once epub is gone.
   if (footnoteDepth > 0) saveLinkStack();
   epub.reset();
-  LOG_DBG("DICT", "Epub released (heap after: %u)", (unsigned)ESP.getFreeHeap());
-
-  activityManager.replaceActivity(
-      std::make_unique<OnlineLookupActivity>(renderer, mappedInput, savedEpubPath, request.text, request.sentence));
 }
 
 void EpubReaderActivity::applyInitialOrientation() {

@@ -6,7 +6,7 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <SecureHttpClient.h>
+#include <Utf8.h>
 #include <WiFi.h>
 
 #include <algorithm>
@@ -19,7 +19,6 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
 #include "network/HttpDownloader.h"
-#include "network/WifiPowerSaveGuard.h"
 #include "util/ClaudeLookup.h"
 #include "util/Dictionary.h"
 #include "util/VocabularyLog.h"
@@ -62,9 +61,8 @@ void appendEscapedLines(std::string& out, const std::string& text) {
 void appendSummary(std::string& summary, const std::string& piece) {
   if (piece.empty() || summary.size() >= MAX_SUMMARY_BYTES) return;
   if (!summary.empty()) summary += "; ";
-  summary.append(piece, 0, std::min(piece.size(), MAX_SUMMARY_BYTES - summary.size()));
-  while (!summary.empty() && (static_cast<unsigned char>(summary.back()) & 0xC0) == 0x80) summary.pop_back();
-  if (!summary.empty() && static_cast<unsigned char>(summary.back()) >= 0xC0) summary.pop_back();
+  const int room = static_cast<int>(std::min(piece.size(), MAX_SUMMARY_BYTES - summary.size()));
+  summary.append(piece, 0, static_cast<size_t>(utf8SafeTruncateBuffer(piece.data(), room)));
 }
 
 }  // namespace
@@ -169,12 +167,7 @@ void OnlineLookupActivity::ask(const bool detailed) {
   std::string headword;
   std::string html;
   std::string summary;
-  bool found = false;
-  {
-    WifiPowerSaveGuard psGuard;
-    freeink::SecureHttpClient session;
-    found = askClaude(session, title, detailed, headword, html, summary);
-  }
+  const bool found = askClaude(title, detailed, headword, html, summary);
   radioOff();  // the answer may sit on screen for minutes; More joins again
   if (!found) {
     if (html.empty()) {
@@ -190,17 +183,19 @@ void OnlineLookupActivity::ask(const bool detailed) {
   }
   // Logged under the dictionary form Claude named, with the text as read in
   // the book beside it; a later answer for the same word wins on the card.
-  VocabularyLog::append(Dictionary::cleanWord(title.c_str()), headword, sentence, summary);
+  // Text looked up before keeps the headword it was saved under, so the word
+  // does not get a second card when the new answer names another form.
+  const std::string word = Dictionary::cleanWord(title.c_str());
+  if (const std::string known = VocabularyLog::headwordFor(word); !known.empty()) headword = known;
+  VocabularyLog::append(word, headword, sentence, summary);
   showResult(std::move(headword), std::move(html), true);
 }
 
-bool OnlineLookupActivity::askClaude(freeink::SecureHttpClient& session, const std::string& title,
-                                     const bool detailed, std::string& headword, std::string& html,
-                                     std::string& summary) {
+bool OnlineLookupActivity::askClaude(const std::string& title, const bool detailed, std::string& headword,
+                                     std::string& html, std::string& summary) {
   using Outcome = ClaudeLookup::Outcome;
   std::string answer;
-  const Outcome outcome =
-      ClaudeLookup::ask(session, title, sentence, VocabularyLog::book(), detailed, headword, answer);
+  const Outcome outcome = ClaudeLookup::ask(title, sentence, VocabularyLog::book(), detailed, headword, answer);
   html.clear();
   if (outcome != Outcome::Answered) {
     headword = I18N.get(StrId::STR_ONLINE_CLAUDE);

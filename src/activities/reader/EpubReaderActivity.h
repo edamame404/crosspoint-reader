@@ -195,6 +195,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void applyProgressChange(const ProgressChangeResult& progress);
   bool launchKOReaderSync();
   void launchOnlineLookup(const OnlineLookupResult& request);
+  // Frees the book and its caches so a network screen (KOReader sync, Claude)
+  // has the heap for WiFi and TLS; the screen restarts into the book after.
+  // Must run under a RenderLock; `mapProgress` runs with the framebuffer on
+  // loan while the epub is still open.
+  template <typename F>
+  void releaseBookForNetwork(F&& mapProgress);
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();

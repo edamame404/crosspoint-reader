@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <SecureHttpClient.h>
 #include <WString.h>
 
 #include <algorithm>
@@ -38,7 +39,9 @@ constexpr const char* MEANING_PROMPT =
     "You explain English words and phrases to a non-native speaker reading a novel in English. Answer in plain "
     "text, no markdown. First line: 'Headword: ' followed by the dictionary form of the word or phrase as it is "
     "used in the sentence: the infinitive for a verb, the singular for a noun, the base form for an adjective, "
-    "and for an idiom its dictionary form (for 'pulling my leg' write 'pull someone's leg'). Second line: the "
+    "and for an idiom the same idiom as a dictionary lists it, never a synonym or another idiom, with 'someone', "
+    "'something' or 'one's' for the variable parts and no leading article (for 'pulling my leg' write 'pull "
+    "someone's leg'; for 'left in his wake' write 'leave in one's wake'). Second line: the "
     "pronunciation of that headword in IPA between slashes, General American. Then a short gloss of the "
     "selection as it is used in the sentence, in simple words. Then, when useful: the literal image behind a "
     "figurative use, and the register (slang, dated, offensive, regional, formal). Keep it as short as the case "
@@ -90,12 +93,13 @@ std::string takeHeadword(std::string& answer) {
 namespace ClaudeLookup {
 
 bool configured() {
-  static const bool present = Storage.exists(CONFIG_PATH);
+  static bool present = false;
+  if (!present) present = Storage.exists(CONFIG_PATH);
   return present;
 }
 
-Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const std::string& sentence,
-            const std::string& book, const bool detailed, std::string& headword, std::string& answer) {
+Outcome ask(const std::string& text, const std::string& sentence, const std::string& book, const bool detailed,
+            std::string& headword, std::string& answer) {
   headword.clear();
   answer.clear();
   std::string key;
@@ -105,8 +109,10 @@ Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const s
     return Outcome::NoKey;
   }
 
-  std::string body;
+  String response;
+  int status;
   {
+    std::string body;
     // Built as JSON rather than by hand: the sentence can hold quotes and backslashes.
     JsonDocument doc;
     doc["model"] = model;
@@ -120,15 +126,16 @@ Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const s
     message["role"] = "user";
     message["content"] = question;
     serializeJson(doc, body);
-  }
+    doc.clear();
 
-  const pluginhttp::Headers headers = {
-      {"Content-Type", "application/json"}, {"x-api-key", key}, {"anthropic-version", API_VERSION}};
-  String response;
-  const int status = pluginhttp::request(&session, URL, "POST", body, headers, response,
-                                         detailed ? DETAILED_MAX_RESPONSE : MEANING_MAX_RESPONSE, nullptr, nullptr,
-                                         detailed ? DETAILED_TIMEOUT_MS : MEANING_TIMEOUT_MS);
-  std::string{}.swap(body);
+    const pluginhttp::Headers headers = {
+        {"Content-Type", "application/json"}, {"x-api-key", key}, {"anthropic-version", API_VERSION}};
+    // The session and its TLS buffers are gone before the reply is parsed below.
+    freeink::SecureHttpClient session;
+    status = pluginhttp::request(&session, URL, "POST", body, headers, response,
+                                 detailed ? DETAILED_MAX_RESPONSE : MEANING_MAX_RESPONSE, nullptr, nullptr,
+                                 detailed ? DETAILED_TIMEOUT_MS : MEANING_TIMEOUT_MS);
+  }
   if (status < 0) return Outcome::Failed;
 
   JsonDocument filter;
@@ -149,6 +156,12 @@ Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const s
     LOG_ERR("CLDE", "HTTP %d: %s", status, answer.c_str());
     return answer.empty() ? Outcome::Failed : Outcome::Rejected;
   }
+  const char* stop = reply["stop_reason"] | "";
+  if (!detailed && strcmp(stop, "max_tokens") == 0) {
+    // A meaning cut off mid-sentence would be logged as the card's definition: ask again instead.
+    LOG_ERR("CLDE", "Meaning ran past max_tokens");
+    return Outcome::CutShort;
+  }
   // The reply may open with a (blank) thinking block: the first text block is the answer.
   for (const JsonObjectConst block : reply["content"].as<JsonArrayConst>()) {
     if (strcmp(block["type"] | "", "text") == 0) {
@@ -160,7 +173,6 @@ Outcome ask(freeink::SecureHttpClient& session, const std::string& text, const s
     if (!detailed) headword = takeHeadword(answer);
     if (!answer.empty()) return Outcome::Answered;
   }
-  const char* stop = reply["stop_reason"] | "";
   LOG_ERR("CLDE", "No text in the reply, stop_reason %s", stop);
   return strcmp(stop, "refusal") == 0 ? Outcome::Declined : Outcome::CutShort;
 }

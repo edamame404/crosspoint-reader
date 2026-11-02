@@ -49,9 +49,16 @@ bool readEntry(uint32_t offset, Entry& out);
 // Every saved word in file order (oldest first), one card per headword.
 Result listWords(std::vector<Card>& out);
 
-// Drops every line of the word from vocabulary.tsv. The review log keeps its
-// schedule, so a later lookup of the same word resumes where it left off.
-bool remove(uint32_t key);
+// Drops every line of the word from vocabulary.tsv: the lines whose headword
+// (else word) is the card's, so a hash collision cannot take another word
+// with it. The review log keeps its schedule, so a later lookup of the same
+// word resumes where it left off.
+bool remove(uint32_t key, const std::string& word, const std::string& headword);
+
+// After remove() every later line has moved: reads the file again and
+// points the remaining cards at their lines. Cards whose word is gone are
+// dropped.
+Result refreshOffsets(std::vector<Card>& cards);
 
 // Schedules the card and appends the rating to the review log. Returns true
 // when the card should come back later in this session (Again).

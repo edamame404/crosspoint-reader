@@ -225,7 +225,7 @@ void VocabularyReviewActivity::removeCurrent() {
     busyMessage = StrId::STR_VOCAB_REMOVING;
   }
   requestUpdateAndWait();
-  const bool ok = VocabularyReview::remove(key);
+  bool ok = VocabularyReview::remove(key, entry.word, entry.headword);
   {
     RenderLock lock;
     busy = false;
@@ -242,6 +242,12 @@ void VocabularyReviewActivity::removeCurrent() {
                   cards.end());
       index -= before;
       if (session.totalWords > 0) --session.totalWords;
+      // The rewrite moved every later line: point the remaining cards at them again.
+      if (VocabularyReview::refreshOffsets(cards) != VocabularyReview::Result::Ok) {
+        ok = false;
+        message = StrId::STR_DICT_READ_FAILED;
+        screen = Screen::Message;
+      }
     } else {
       message = StrId::STR_VOCAB_REMOVE_FAILED;
       screen = Screen::Message;
