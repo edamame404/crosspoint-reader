@@ -3034,11 +3034,11 @@ static enum XML_Error doContent(XML_Parser parser, int startTagLevel, const ENCO
            if yes, check that the entity exists, and that it is internal,
            otherwise call the skipped entity or default handler.
         */
-        if (!dtd->hasParamEntityRefs || dtd->standalone) {
-          if (!entity)
-            return XML_ERROR_UNDEFINED_ENTITY;
-          else if (!entity->is_internal)
-            return XML_ERROR_ENTITY_DECLARED_IN_PE;
+        /* CrossPoint: an undefined entity is never fatal. EPUB chapters with
+           <!DOCTYPE html> (no external subset) still use HTML entities such
+           as &nbsp;, so hand them to the skipped-entity or default handler. */
+        if (entity && (!dtd->hasParamEntityRefs || dtd->standalone)) {
+          if (!entity->is_internal) return XML_ERROR_ENTITY_DECLARED_IN_PE;
         } else if (!entity) {
           if (parser->m_skippedEntityHandler)
             parser->m_skippedEntityHandler(parser->m_handlerArg, name, 0);
@@ -5945,7 +5945,8 @@ static enum XML_Error appendAttributeValue(XML_Parser parser, const ENCODING* en
               (dtd->standalone ? !parser->m_openInternalEntities : !dtd->hasParamEntityRefs);
         else /* if (pool == &parser->m_tempPool): we are called from content */
           checkEntityDecl = !dtd->hasParamEntityRefs || dtd->standalone;
-        if (checkEntityDecl) {
+        /* CrossPoint: in content, an undefined entity in an attribute value is skipped, not fatal. */
+        if (checkEntityDecl && (entity || pool == &dtd->pool)) {
           if (!entity)
             return XML_ERROR_UNDEFINED_ENTITY;
           else if (!entity->is_internal)

@@ -693,6 +693,7 @@ void EpubReaderActivity::loop() {
       }
       if (!built) {
         LOG_ERR("ERS", "Background section build failed");
+        nextPageNumber = section->currentPage;  // reopen on this page, not the chapter start
         section.reset();
         requestUpdate();
       } else if (section->isBuildComplete() && applyDeferredReposition()) {
@@ -1896,6 +1897,7 @@ void EpubReaderActivity::renderBook() {
       LOG_ERR("ERS", "Failed to load page from SD - clearing section cache");
       automaticPageTurnActive = false;
       const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
+      nextPageNumber = section->currentPage;  // the rebuild reopens on this page, not the chapter start
       section->abandonBuild();
       section->clearCache();
       section.reset();
