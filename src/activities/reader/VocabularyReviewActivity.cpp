@@ -173,8 +173,7 @@ void VocabularyReviewActivity::showDefinition() {
     }
     requestUpdateAndWait();
     Dictionary::LookupResult result = Dictionary::LookupResult::NotFound;
-    DictLocation location;
-    if (dictOpenOk && dict.lookup(query.c_str(), definition, headword, &result, &location)) {
+    if (dictOpenOk && dict.lookup(query.c_str(), definition, headword, &result)) {
       activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::move(headword),
                                                                  std::move(definition), dict.definitionsAreHtml());
     }
